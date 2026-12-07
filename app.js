@@ -250,7 +250,7 @@
     goleadores: () => pnl('Goleadores', scorersCards(5), '<a class="pl" href="#goleadores">Ver más</a>'),
     proximos: () => { const next = S.matches.filter(m => !E.isPlayed(m) && !E.isLive(m) && m.fecha).sort((a, b) => a.fecha.localeCompare(b.fecha)).slice(0, 3); return pnl('Próximos partidos', next.length ? next.map(matchRow).join('') : '<div class="empty">No hay partidos programados.</div>', '<a class="pl" href="#fixture">Ver todos</a>'); },
     oraculo: () => pnl('El Oráculo del Olimpo', `<div class="oracle2"><img src="${ZEUS.bust}" alt="Zeus"><div><p style="margin:0 0 10px">Pronostica el marcador antes de cada partido. Resultado exacto: 3 puntos. Solo ganador o empate: 1. Quien más puntos junte compite por los premios.</p><a class="btn pri" href="#oraculo" style="text-decoration:none">Cómo participar</a></div></div>`),
-    campeones: () => pnl('Campeones', `<ul class="champs">${D.campeones.map(c => `<li><span>${esc(c.ed)}</span><b>${lg(c.equipo, 's')} ${esc(c.equipo)}</b></li>`).join('')}</ul>`, '<span class="tag">Ejemplo</span>'),
+    campeones: () => pnl('Campeones', `<ul class="champs camp">${D.campeones.map(c => { const k = c.logo || c.equipo, ini = c.equipo.split(/\s+/).map(w => w[0]).join('').slice(0, 3); return `<li><span>${esc(c.ed)}</span><span class="clg">${LOGO[k] ? `<img class="lg m" src="${LOGO[k]}" alt="">` : `<span class="lgph" aria-hidden="true">${esc(ini)}</span>`}</span><b>${esc(c.equipo)}</b></li>`; }).join('')}</ul>`),
     equipos: () => pnl('Equipos', `<div class="tlogos">${Object.keys(D.teams).sort().map(t => `<a href="${teamHref(t)}">${lg(t, 'm')}<span>${esc(t)}</span></a>`).join('')}</div>`, '<a class="pl" href="#equipos">Ver todos</a>'),
     resultados: () => `<div class="strip" aria-label="Resultados recientes">${S.matches.filter(E.isPlayed).sort((a, b) => b.fecha.localeCompare(a.fecha)).map(stripCard).join('') || emp('Aún no hay resultados.')}</div>`
   };
@@ -1076,7 +1076,7 @@
     if (R(/rol|colaborador|mesa|planilla|flyer|difusion|organiz|permiso/)) { lk('#acceso', 'Ingresar'); return say('Las herramientas de mesa, planillas, flyers y edición de encuentros son para el equipo organizador. El dueño asigna el rol a cada correo: Mesa registra goles y tarjetas; Organización además imprime, crea flyers y edita encuentros.'); }
     if (R(/eliminatoria|cruces|llave|semifinal|final|playoff|cuartos/)) { lk('#cruces', 'Ver cruces'); return say('La fase eliminatoria: los 2.º y 3.º de cada grupo se enfrentan (2.º contra el 3.º del grupo opuesto) y los ganadores pasan a semifinales, donde esperan los 1.º. En la sección Eliminatorias los cruces se arman solos con la tabla.'); }
     if (R(/bases|reglamento|reglas|inscrib|inscripcion|costo|cuanto cuesta|multa|tarjeta/)) { lk('#bases', 'Leer las bases'); return say('Inscripción: $30.000 por equipo, con nómina de 6 a 10 jugadores. Partidos de 2 tiempos de 20 minutos con 5 de descanso. Las multas son $1.000 (dos amarillas seguidas) y $2.000 (roja). Todo el detalle está en Bases.'); }
-    if (R(/campeon|historial|ganador|anteriores|edicion/)) { lk('#inicio', 'Inicio'); return say('Campeones anteriores:\n' + D.campeones.map(c => `${c.ed}: ${c.equipo}`).join('\n') + '\n(Lista de ejemplo por ahora.)'); }
+    if (R(/campeon|historial|ganador|anteriores|edicion/)) { lk('#inicio', 'Inicio'); return say('Campeones anteriores:\n' + D.campeones.map(c => `${c.ed}: ${c.equipo}`).join('\n') + ''); }
     if (R(/reprogram|pendiente|suspend|aplaz/)) { const p = S.matches.filter(m => m.estado === 'por reprogramar'); lk('#fixture', 'Ver partidos'); return say(p.length ? 'Pendientes de reprogramación:\n' + p.map(m => `${m.local} vs ${m.visita} (Grupo ${m.grupo})`).join('\n') : 'No hay partidos pendientes de reprogramar.'); }
     if (R(/cancha|donde|estadio|horario|bloque|a que hora/)) { lk('#fixture', 'Partidos'); return say(`Se juega en ${D.cancha}. Bloque 13-14: ${D.bloques['13-14']} h. Bloque 15-16: ${D.bloques['15-16']} h.`); }
     if (R(/arbitr/)) { lk('#fixture', 'Partidos'); return say(up.length ? 'Próximos árbitros:\n' + up.slice(0, 3).map(m => `${m.local} vs ${m.visita}: ${m.arbitro || 'por definir'}`).join('\n') : 'No hay partidos próximos.'); }
@@ -1348,6 +1348,67 @@
     const L = getLayout(page), hid = L.order.filter(k => L.b[k].hidden);
     return blocksView(page, null, R) + (hid.length ? `<div hidden aria-hidden="true">${hid.map(k => R[k]()).join('')}</div>` : '');
   }
+
+  /* ---------- editor visual de la página (dueño) ---------- */
+  const pathOf = el => { const a = []; let n = el; while (n && n.id !== 'view') { const p = n.parentElement; if (!p) return null; a.unshift(Array.prototype.indexOf.call(p.children, n)); n = p; } return a.join('.'); };
+  const byPath = p => { let n = $('#view'); for (const i of String(p).split('.')) { n = n && n.children[+i]; } return n || null; };
+  const edits = () => { look.edits = look.edits || {}; look.edits.txt = look.edits.txt || {}; look.edits.img = look.edits.img || {}; return look.edits; };
+  const imgStyle = (el, v) => { el.style.width = v.w ? v.w + 'px' : ''; el.style.height = v.w ? 'auto' : ''; el.style.maxWidth = v.w ? 'none' : ''; el.style.transform = (v.dx || v.dy) ? `translate(${v.dx || 0}px,${v.dy || 0}px)` : ''; el.style.position = (v.dx || v.dy) ? 'relative' : ''; };
+  function applyEdits() {
+    const r = route(), ed = look.edits || {};
+    Object.entries(ed.txt || {}).forEach(([k, v]) => { const [rr, p] = k.split('|'); if (rr !== r) return; const el = byPath(p); if (el && el.children.length === 0) el.textContent = v; });
+    Object.entries(ed.img || {}).forEach(([k, v]) => { const [rr, p] = k.split('|'); if (rr !== r) return; const el = byPath(p); if (el && el.tagName === 'IMG') imgStyle(el, v); });
+  }
+  const EDITING = () => document.body.classList.contains('editing');
+  const TXT_SEL = '#view h2, #view h3, #view h4, #view p, #view .note, #view summary, #view .panel-h > span, #view label, #view .hero small, #view .hero b, #view .tag';
+  let selImg = null;
+  function editBar() {
+    let b = $('#editbar');
+    if (!EDITING()) { if (b) b.remove(); return; }
+    if (!b) { b = document.createElement('div'); b.id = 'editbar'; document.body.appendChild(b); }
+    const k = selImg ? route() + '|' + pathOf(selImg) : null, v = k ? ((look.edits || {}).img || {})[k] || {} : {}, w = Math.round(selImg ? selImg.getBoundingClientRect().width : 0);
+    b.innerHTML = `<b>✏️ Modo edición</b><span>Toca un texto para escribirlo. Arrastra una imagen para moverla.</span>${selImg ? `<label>Tamaño <input id="ed-w" type="range" min="16" max="480" value="${v.w || w}"> <output>${v.w || w}px</output></label><button class="btn" id="ed-ri" type="button">Imagen original</button>` : '<span class="ed-h">(toca una imagen para cambiar su tamaño)</span>'}<button class="btn" id="ed-rp" type="button">Deshacer cambios de esta página</button><button class="btn pri" id="ed-ok" type="button">Listo</button>`;
+    const w_ = $('#ed-w'); if (w_) { w_.oninput = () => { const x = edits().img[k] = Object.assign(edits().img[k] || {}, { w: +w_.value }); imgStyle(selImg, x); b.querySelector('output').textContent = w_.value + 'px'; }; w_.onchange = () => saveLook(); }
+    const ri = $('#ed-ri'); if (ri) ri.onclick = () => { delete edits().img[k]; imgStyle(selImg, {}); saveLook(); editBar(); };
+    $('#ed-rp').onclick = () => { const r = route(), ed = edits(); [ed.txt, ed.img].forEach(o => Object.keys(o).forEach(x => { if (x.split('|')[0] === r) delete o[x]; })); saveLook(); selImg = null; render(); };
+    $('#ed-ok').onclick = () => setEditing(false);
+  }
+  function markEditable() {
+    if (!EDITING()) return;
+    document.querySelectorAll(TXT_SEL).forEach(el => { if (el.children.length || el.closest('table,.match,.tc,.hdr-live,button,a')) return; el.setAttribute('contenteditable', 'true'); el.setAttribute('spellcheck', 'false'); });
+    document.querySelectorAll('#view img').forEach(i => i.setAttribute('draggable', 'false'));
+  }
+  function setEditing(on) {
+    document.body.classList.toggle('editing', !!on); selImg = null;
+    if (!on) document.querySelectorAll('[contenteditable]').forEach(e => e.removeAttribute('contenteditable'));
+    markEditable(); editBar(); const f = $('#editfab'); if (f) f.textContent = on ? '✏️ Editando…' : '✏️ Editar página';
+  }
+  function editFab() {
+    let f = $('#editfab');
+    if (!can('accesos')) { if (f) f.remove(); if (EDITING()) setEditing(false); return; }
+    if (!f) { f = document.createElement('button'); f.id = 'editfab'; f.type = 'button'; f.className = 'btn pri'; f.textContent = '✏️ Editar página'; f.onclick = () => setEditing(!EDITING()); document.body.appendChild(f); }
+  }
+  document.addEventListener('focusout', e => {
+    if (!EDITING() || !e.target.getAttribute || e.target.getAttribute('contenteditable') !== 'true' || !e.target.closest('#view')) return;
+    const p = pathOf(e.target); if (p == null) return; const k = route() + '|' + p, v = e.target.textContent.trim();
+    if (!v) { delete edits().txt[k]; saveLook(); return; }
+    if (edits().txt[k] !== v) { edits().txt[k] = v; saveLook(); toast('Texto guardado.'); }
+  });
+  document.addEventListener('click', e => {
+    if (!EDITING()) return;
+    const img = e.target.closest && e.target.closest('#view img');
+    if (e.target.closest('#view a, #view button, #view summary')) e.preventDefault();
+    if (img) { selImg = img; document.querySelectorAll('#view img.ed-sel').forEach(x => x.classList.remove('ed-sel')); img.classList.add('ed-sel'); editBar(); }
+  }, true);
+  document.addEventListener('pointerdown', e => {
+    if (!EDITING()) return; const img = e.target.closest && e.target.closest('#view img'); if (!img) return;
+    const k = route() + '|' + pathOf(img), cur = edits().img[k] || {}, sx = e.clientX - (cur.dx || 0), sy = e.clientY - (cur.dy || 0); let moved = false;
+    const mv = ev => { moved = true; const x = edits().img[k] = Object.assign(edits().img[k] || {}, { dx: Math.round(ev.clientX - sx), dy: Math.round(ev.clientY - sy) }); imgStyle(img, x); };
+    const up = () => { document.removeEventListener('pointermove', mv); document.removeEventListener('pointerup', up); if (moved) saveLook(); };
+    document.addEventListener('pointermove', mv); document.addEventListener('pointerup', up); e.preventDefault();
+  });
+  (() => { const st = document.createElement('style'); st.textContent = `body.editing #view [contenteditable=true]{outline:1px dashed var(--accent,#2f6fed);outline-offset:2px;cursor:text;min-width:1em}body.editing #view [contenteditable=true]:focus{outline:2px solid var(--accent,#2f6fed);background:rgba(47,111,237,.08)}body.editing #view img{cursor:move;touch-action:none;outline:1px dashed rgba(47,111,237,.6)}body.editing #view img.ed-sel{outline:2px solid var(--accent,#2f6fed)}#editfab{position:fixed;left:14px;bottom:62px;z-index:60}#editbar{position:fixed;left:50%;bottom:12px;transform:translateX(-50%);z-index:70;display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:center;max-width:96vw;padding:10px 14px;border-radius:14px;background:var(--card,#fff);border:1px solid var(--line,#ccd);box-shadow:0 8px 30px rgba(0,0,0,.28);font-size:13px}#editbar .ed-h{opacity:.7}#editbar input[type=range]{vertical-align:middle;width:140px}`; document.head.appendChild(st); })();
+
   function render() {
     const r = route(); renderChrome(r);
     let html, guard = false;
@@ -1373,6 +1434,7 @@
       if (AUTO.includes(r)) bindBlocks(r);
       if (r === 'planillas') { const p = $('#print'); if (p) p.onclick = () => { try { window.print(); } catch (e) { toast('Imprimir no está disponible en esta vista previa.'); } }; }
     }
+    applyEdits(); editFab(); markEditable();
     setTimeout(celebrate, 350);
     const f = $('#follow'); if (f) f.onclick = () => { const m = S.matches.find(x => x.id === +r.slice(8)); S.following[m.id] = !S.following[m.id]; render(); toast(S.following[m.id] ? 'Listo, te avisaremos de goles y tarjetas (demo).' : 'Dejaste de seguir este partido.'); };
   }
@@ -1489,7 +1551,7 @@
   const sig = () => SHARED.concat(PRIVK).map(k => rawGet(k)).join('|') + JSON.stringify(SRV.pron);
   setInterval(async () => {
     if (document.hidden || PT || Object.keys(PEND).length) return;
-    const a = document.activeElement; if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;
+    const a = document.activeElement; if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return; if (EDITING()) return;
     const before = sig(); if (!(await pull())) return;
     if (sig() !== before) { applyPron(); hydrate(); render(); }
   }, 25000);
