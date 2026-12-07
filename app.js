@@ -1,12 +1,13 @@
 (async function () {
   /* ---------- conexión con la hoja de Google (API) ---------- */
   const API_URL = 'https://script.google.com/macros/s/AKfycby6YFwiKxKzKcZyJ6P9BTDMnb5SfT661IkRazd_t1EWTW96vAzBY1HI8iRi3r1X-09X9g/exec';
+  const ENV = 'prod'; /* 'prod' = sitio oficial · 'test' = entorno de pruebas */
   const SHARED = ['sched', 'groupsApplied', 'extraTeams', 'ko', 'prog', 'sorteo', 'look', 'cerrados'];
   const PRIVK = ['regPriv'];
   const rawGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   const rawSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) { } };
   const TOK = { v: rawGet('tok') };
-  const api = async b => { try { const r = await fetch(API_URL, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(Object.assign({ token: TOK.v }, b)) }); return await r.json(); } catch (e) { return { ok: false, error: 'red' }; } };
+  const api = async b => { try { const r = await fetch(API_URL, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(Object.assign({ token: TOK.v, env: ENV }, b)) }); return await r.json(); } catch (e) { return { ok: false, error: 'red' }; } };
   const SRV = { rol: null, email: null, pron: [], ok: false };
   const unchunk = (d, k) => { const raw = d[k]; if (raw == null) return null; try { const j = JSON.parse(raw); if (j && j.__chunks) { let t = ''; for (let i = 0; i < j.__chunks; i++) t += d[k + '#' + i] || ''; return t; } } catch (e) { } return raw; };
   async function pull() {
@@ -118,7 +119,7 @@
     $('#tabs').innerHTML = tabs().map(([k, n]) => `<a href="#${k}" ${r === k || (k === 'equipos' && r.startsWith('equipo-')) || (k === 'fixture' && r.startsWith('partido-')) || (k === 'difusion' && r === 'planillas') ? 'aria-current="page"' : ''}>${k === 'fixture' && live ? '<span class="livedot"></span>' : ''}${n}</a>`).join('');
     lookFab();
     $('#accbtn').textContent = S.user ? S.user.split('@')[0] : 'Ingresar';
-    $('#demotext').innerHTML = S.demo ? '<b>Vista de ejemplo.</b> Los resultados, goles y planteles (salvo Blackout) son inventados para mostrar cómo se verá.' : '<b>Datos reales del Excel.</b> Aún no hay resultados cargados: la tabla parte en cero.';
+    $('#demotext').innerHTML = '<b>ENTORNO DE PRUEBAS.</b> Lo que hagas aquí no afecta al sitio oficial. Los datos y pronósticos de este sitio son aparte.';
     $('#demobtn').textContent = S.demo ? 'Ver sin datos de ejemplo' : 'Ver con datos de ejemplo';
   }
 
@@ -439,12 +440,15 @@
   function vAccesos() {
     return `<section class="card"><h2>Accesos del equipo</h2><p class="note" style="margin-top:0">Quien aparezca aquí con su correo puede usar las herramientas según su rol. El dueño es quien administra esta lista.</p>
       <div class="scroll"><table><thead><tr><th class="l">Correo</th><th class="l">Rol</th><th></th></tr></thead><tbody>${S.access.map((a, i) => `<tr><td class="l">${esc(a.email)}</td><td class="l">${a.rol === 'owner' ? '<span class="tag">Dueño</span>' : `<select data-role="${i}" aria-label="Rol de ${esc(a.email)}"><option value="org" ${a.rol === 'org' ? 'selected' : ''}>Organización</option><option value="mesa" ${a.rol === 'mesa' ? 'selected' : ''}>Mesa</option></select>`}</td><td>${a.rol === 'owner' ? '' : `<button class="btn" data-del="${i}" type="button">Quitar</button>`}</td></tr>`).join('')}</tbody></table></div>
+      ${ENV === 'test' && S.role === 'owner' ? `<h3 style="margin-top:16px">Publicar en el sitio oficial</h3><p class="note" style="margin-top:0">Copia al sitio oficial todo lo configurado aquí (partidos, equipos, sorteo, apariencia). No copia inscripciones privadas ni pronósticos.</p><div class="tb"><button class="btn pri" id="promo" type="button">Pasar cambios al sitio oficial</button><button class="btn" id="rtest" type="button">Borrar datos de prueba</button></div>` : ''}
       <h3 style="margin-top:16px">Agregar colaborador</h3><div class="row2"><div class="field"><label for="newmail">Correo</label><input id="newmail" type="email"></div><div class="field"><label for="newrole">Rol</label><select id="newrole"><option value="mesa">Mesa: lleva el partido y registra goles</option><option value="org">Organización: además imprime, edita encuentros y crea flyers</option></select></div><button class="btn pri" id="addacc" type="button">Agregar</button></div>
       <p class="note" style="margin-top:12px">La lista vive en la hoja de Google y solo el dueño puede cambiarla. Solo correos de la USM pueden iniciar sesión.</p></section>`;
   }
   async function loadRoles() { if (S.role !== 'owner') { S.access = []; return; } const r = await api({ action: 'roles_leer' }); S.access = r.ok ? r.roles : []; }
   async function saveRoles(msg) { const r = await api({ action: 'roles_guardar', roles: S.access }); toast(r.ok ? msg : 'No se pudo guardar los accesos.'); render(); }
   function bindAccesos() {
+    const pr = $('#promo'); if (pr) pr.onclick = async () => { if (!confirm('¿Pasar los datos de este entorno de pruebas al sitio oficial? Reemplaza lo que haya allí.')) return; pr.disabled = true; const r = await api({ action: 'promover' }); pr.disabled = false; toast(r.ok ? 'Listo: ' + r.n + ' elementos pasaron al sitio oficial.' : 'No se pudo: ' + (r.error || 'error')); };
+    const rt = $('#rtest'); if (rt) rt.onclick = async () => { if (!confirm('¿Borrar todos los datos de prueba? El sitio oficial no se toca.')) return; const r = await api({ action: 'reset_test' }); toast(r.ok ? 'Datos de prueba borrados.' : 'No se pudo borrar.'); if (r.ok) setTimeout(() => location.reload(), 800); };
     document.querySelectorAll('[data-role]').forEach(s => s.onchange = () => { S.access[+s.dataset.role].rol = s.value; saveRoles('Rol actualizado.'); });
     document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { S.access.splice(+b.dataset.del, 1); saveRoles('Colaborador quitado.'); });
     $('#addacc').onclick = () => { const e = $('#newmail').value.trim().toLowerCase(); if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) { toast('Escribe un correo válido.'); return; } if (S.access.some(a => a.email === e)) { toast('Ese correo ya tiene un rol.'); return; } S.access.push({ email: e, rol: $('#newrole').value }); saveRoles('Colaborador agregado.'); };
@@ -1480,7 +1484,7 @@
   const applyTheme = t => { document.documentElement.setAttribute('data-theme', t); const b = $('#themebtn'); if (b) { b.textContent = t === 'light' ? '🌙 Modo oscuro' : '☀ Modo claro'; b.setAttribute('aria-label', t === 'light' ? 'Cambiar a modo oscuro' : 'Cambiar a modo claro'); } };
   let theme = store.get('theme', look.dtheme || 'light'); if (theme !== 'dark') theme = 'light'; applyTheme(theme);
   $('#themebtn').onclick = () => { theme = theme === 'light' ? 'dark' : 'light'; store.set('theme', theme); applyTheme(theme); if ($('#lookdrawer')) lookDrawer(true); };
-  $('#demobar').style.display = 'none';
+  if (ENV === 'test') { $('#demobar').style.display = ''; $('#demobtn').style.display = 'none'; $('#demox').style.display = 'none'; document.title = 'PRUEBAS · ' + document.title; } else $('#demobar').style.display = 'none';
   function hydrate() { S.extra = store.get('extraTeams', []); S.priv = store.get('regPriv', {}); S.sort = store.get('sorteo', null) || SD0(); S.prog = Object.assign(PROG0(), store.get('prog', {})); S.ko = store.get('ko', {}); look = store.get('look', {}); loadReal(); applyLook(); }
   const sig = () => SHARED.concat(PRIVK).map(k => rawGet(k)).join('|') + JSON.stringify(SRV.pron);
   setInterval(async () => {
