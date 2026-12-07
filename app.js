@@ -1,4 +1,23 @@
-(function () {
+(async function () {
+  /* ---------- conexión con la hoja de Google (API) ---------- */
+  const API_URL = 'https://script.google.com/macros/s/AKfycby6YFwiKxKzKcZyJ6P9BTDMnb5SfT661IkRazd_t1EWTW96vAzBY1HI8iRi3r1X-09X9g/exec';
+  const SHARED = ['sched', 'groupsApplied', 'extraTeams', 'ko', 'prog', 'sorteo', 'look', 'cerrados'];
+  const PRIVK = ['regPriv'];
+  const rawGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  const rawSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) { } };
+  const TOK = { v: rawGet('tok') };
+  const api = async b => { try { const r = await fetch(API_URL, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(Object.assign({ token: TOK.v }, b)) }); return await r.json(); } catch (e) { return { ok: false, error: 'red' }; } };
+  const SRV = { rol: null, email: null, pron: [], ok: false };
+  const unchunk = (d, k) => { const raw = d[k]; if (raw == null) return null; try { const j = JSON.parse(raw); if (j && j.__chunks) { let t = ''; for (let i = 0; i < j.__chunks; i++) t += d[k + '#' + i] || ''; return t; } } catch (e) { } return raw; };
+  async function pull() {
+    const r = await Promise.race([api({ action: 'leer' }), new Promise(res => setTimeout(() => res({ ok: false, error: 'tiempo' }), 6000))]);
+    if (!r.ok) { if (r.error === 'sin_sesion') { TOK.v = null; rawSet('tok', null); } return false; }
+    SRV.ok = true; SRV.rol = r.rol; SRV.email = r.email; SRV.pron = r.pron || [];
+    SHARED.forEach(k => rawSet(k, unchunk(r.datos, k)));
+    PRIVK.forEach(k => rawSet(k, unchunk(r.datos, 'priv_' + k)));
+    return true;
+  }
+  await pull();
   const E = Engine, D = DATA;
   const $ = s => document.querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -62,17 +81,29 @@
   /* Roles por correo. En la versión real el servidor verifica el correo (código al correo) y consulta la hoja de accesos. */
   const ROLE_NAMES = { owner: 'Dueño', org: 'Organización', mesa: 'Mesa' };
   const PERMS = { owner: ['mesa', 'difusion', 'encuentros', 'apariencia', 'accesos', 'inscripciones'], org: ['mesa', 'difusion', 'encuentros', 'apariencia', 'inscripciones'], mesa: ['mesa'] };
-  const DEMO_CODE = '000000';
-  const store = { get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } } };
-  S.access = store.get('access', [{ email: 'dueno@demo.cl', role: 'owner' }, { email: 'org@demo.cl', role: 'org' }, { email: 'mesa@demo.cl', role: 'mesa' }]);
-  const OWNER = 'pedro.valenzuelag@usm.cl';
-  if (!S.access.some(a => a.email === OWNER)) S.access.unshift({ email: OWNER, role: 'owner' }); else S.access.find(a => a.email === OWNER).role = 'owner';
-  S.registry = store.get('registry', {});
-  S.pronAll = store.get('pronAll', {});
-  try { S.user = sessionStorage.getItem('user') || null; } catch (e) { S.user = null; }
-  const roleOf = e => { const a = S.access.find(x => x.email === (e || '').toLowerCase()); return a ? a.role : null; };
+  const PEND = {}; let PT = null;
+  const canPush = k => SRV.rol === 'owner' || SRV.rol === 'org' || (SRV.rol === 'mesa' && (k === 'sched' || k === 'cerrados'));
+  async function pushKey(k) {
+    const sk = PRIVK.includes(k) ? 'priv_' + k : k, str = JSON.stringify(PEND[k]); delete PEND[k];
+    const put = (c, v) => api({ action: 'guardar', clave: c, valor: v });
+    if (str.length <= 40000) { const r = await put(sk, str); if (!r.ok) toast(r.error === 'sin_permiso' ? 'Tu rol no puede guardar eso.' : r.error === 'sin_sesion' ? 'Tu sesión venció. Vuelve a ingresar.' : 'No se pudo guardar. Revisa tu conexión.'); return; }
+    const n = Math.ceil(str.length / 40000);
+    for (let i = 0; i < n; i++) await put(sk + '#' + i, str.slice(i * 40000, (i + 1) * 40000));
+    await put(sk, JSON.stringify({ __chunks: n }));
+  }
+  function flush() { PT = null; Object.keys(PEND).forEach(k => pushKey(k)); }
+  const store = { get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } if ((SHARED.includes(k) || PRIVK.includes(k)) && canPush(k)) { PEND[k] = v; clearTimeout(PT); PT = setTimeout(flush, 1200); } } };
+  const syncCerrados = () => { if (canPush('cerrados')) store.set('cerrados', S.matches.filter(m => E.isLive(m) || E.isPlayed(m)).map(m => m.id)); };
+  S.access = []; S.role = SRV.rol;
+  S.registry = {}; S.pronAll = {};
+  function applyPron() {
+    S.registry = {}; S.pronAll = {};
+    (SRV.pron || []).forEach(p => { const k = p.mio ? S.user : 'a:' + p.apodo; S.registry[k] = p.apodo; if (String(p.partido) === 'reg') return; (S.pronAll[k] = S.pronAll[k] || {})[p.partido] = [+p.l, +p.v]; });
+  }
+  S.user = SRV.email || null; applyPron();
+  const roleOf = e => (e && e === S.user) ? S.role : null;
   const isUsm = e => /@([a-z0-9-]+\.)*usm\.cl$/i.test(e || '');
-  const can = p => { const r = S.user && roleOf(S.user); return !!(r && PERMS[r].includes(p)); };
+  const can = p => { const r = S.user && roleOf(S.user); return !!(r && PERMS[r] && PERMS[r].includes(p)); };
   const TABS_PUB = [['inicio', 'Inicio'], ['tablas', 'Tablas'], ['goleadores', 'Goleadores'], ['fixture', 'Partidos'], ['calendario', 'Calendario'], ['oraculo', 'Oráculo'], ['cruces', 'Eliminatorias'], ['equipos', 'Equipos'], ['bases', 'Bases']];
   let look = store.get('look', {}), lookImg = store.get('lookImg', {});
   const TABS_STAFF = [['mesa', 'Modo mesa', 'mesa'], ['difusion', 'Difusión', 'difusion'], ['inscripciones', 'Inscripciones', 'inscripciones'], ['accesos', 'Accesos', 'accesos']];
@@ -380,7 +411,7 @@
     if (S.user) {
       const r = roleOf(S.user), nick = S.registry[S.user];
       return `<section class="card" style="max-width:560px"><h2>Tu cuenta</h2><p><b>${esc(S.user)}</b></p>
-        <p>Rol: <span class="tag ${r ? 'ok' : ''}">${r ? ROLE_NAMES[r] : 'Participante'}</span></p>
+        <p>Rol: <span class="tag ${ROLE_NAMES[r] ? 'ok' : ''}">${ROLE_NAMES[r] || 'Participante'}</span></p>
         ${r ? `<p class="note">${PERM_TXT[r]}</p>` : '<p class="note">Puedes jugar en El Oráculo. Si necesitas funciones de mesa u organización, pídele al dueño que asigne un rol a este correo.</p>'}
         ${nick ? `<p>Apodo en El Oráculo: <b>${esc(nick)}</b></p>` : ''}
         ${need ? '<p><b>Tu rol no permite entrar a esa sección.</b></p>' : ''}
@@ -388,16 +419,18 @@
     }
     if (!step) return `<section class="card" style="max-width:560px"><h2>Ingresar</h2><p>${need ? 'Esta sección es solo para la organización. ' : ''}Ingresa con tu correo para jugar en El Oráculo o usar las herramientas de la organización.</p>
       <div class="field"><label for="mail">Correo</label><input id="mail" type="email" autocomplete="email" placeholder="nombre@usm.cl"></div><button class="btn pri" id="sendcode" type="button">Enviar código</button>
-      <p class="note" style="margin-top:12px">En la versión real el código llega al correo. Para jugar en El Oráculo el correo debe ser de la USM. En este prototipo el código es 000000 y puedes probar con dueno@demo.cl, org@demo.cl, mesa@demo.cl o cualquier correo que termine en usm.cl.</p></section>`;
+      <p class="note" style="margin-top:12px">Solo pueden ingresar correos de la USM (terminan en usm.cl). Te enviamos un código de 6 dígitos; revisa también la carpeta de spam.</p></section>`;
     return `<section class="card" style="max-width:560px"><h2>Revisa tu correo</h2><p>Enviamos un código de 6 dígitos a <b>${esc(step)}</b>.</p>
       <div class="field"><label for="code">Código</label><input id="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></div>
-      <div class="tb"><button class="btn pri" id="verify" type="button">Entrar</button><button class="btn" id="back2" type="button">Cambiar correo</button></div><p class="note">Prototipo: el código es 000000.</p></section>`;
+      <div class="tb"><button class="btn pri" id="verify" type="button">Entrar</button><button class="btn" id="back2" type="button">Cambiar correo</button></div><p class="note">El código vence en 10 minutos. Si no llega, revisa spam o pide otro.</p></section>`;
   }
+  const ERRS = {"dominio_no_permitido": "Solo se permiten correos de la USM (usm.cl).", "espera_un_minuto": "Espera un minuto antes de pedir otro código.", "limite_diario": "Se alcanzó el límite diario de códigos. Intenta mañana.", "codigo_incorrecto": "Código incorrecto.", "codigo_vencido": "El código venció. Pide uno nuevo.", "demasiados_intentos": "Demasiados intentos. Pide un código nuevo.", "correo_invalido": "Escribe un correo válido.", "red": "Sin conexión con el servidor. Intenta de nuevo."};
+  const errMsg = e => ERRS[e] || 'Algo salió mal. Intenta de nuevo.';
   function bindAcceso() {
-    const lo = $('#logout'); if (lo) lo.onclick = () => { S.user = null; try { sessionStorage.removeItem('user'); } catch (e) { } location.hash = '#inicio'; render(); };
-    const sc = $('#sendcode'); if (sc) { const go = () => { const v = $('#mail').value.trim().toLowerCase(); if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) { toast('Escribe un correo válido.'); return; } step = v; render(); }; sc.onclick = go; $('#mail').onkeydown = e => { if (e.key === 'Enter') go(); }; }
+    const lo = $('#logout'); if (lo) lo.onclick = () => { api({ action: 'salir' }); rawSet('tok', null); location.reload(); };
+    const sc = $('#sendcode'); if (sc) { const go = () => { const v = $('#mail').value.trim().toLowerCase(); if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) { toast('Escribe un correo válido.'); return; } sc.disabled = true; api({ action: 'pedir_codigo', email: v }).then(r => { sc.disabled = false; if (!r.ok) { toast(errMsg(r.error)); return; } step = v; render(); toast('Código enviado.'); }); }; sc.onclick = go; $('#mail').onkeydown = e => { if (e.key === 'Enter') go(); }; }
     const vf = $('#verify'); if (vf) {
-      const go = () => { if ($('#code').value.trim() !== DEMO_CODE) { toast('Código incorrecto.'); return; } S.user = step; step = null; try { sessionStorage.setItem('user', S.user); } catch (e) { } if (route() === 'acceso') location.hash = '#inicio'; render(); toast('Sesión iniciada.'); };
+      const go = () => { vf.disabled = true; api({ action: 'verificar_codigo', email: step, codigo: $('#code').value.trim() }).then(async r => { vf.disabled = false; if (!r.ok) { toast(errMsg(r.error)); return; } TOK.v = r.token; rawSet('tok', r.token); step = null; await pull(); S.user = SRV.email; S.role = SRV.rol; applyPron(); hydrate(); await loadRoles(); if (route() === 'acceso') location.hash = '#inicio'; render(); toast('Sesión iniciada.'); }); };
       vf.onclick = go; $('#code').onkeydown = e => { if (e.key === 'Enter') go(); }; $('#back2').onclick = () => { step = null; render(); };
     }
   }
@@ -405,14 +438,16 @@
   /* ---------- accesos (solo dueño) ---------- */
   function vAccesos() {
     return `<section class="card"><h2>Accesos del equipo</h2><p class="note" style="margin-top:0">Quien aparezca aquí con su correo puede usar las herramientas según su rol. El dueño es quien administra esta lista.</p>
-      <div class="scroll"><table><thead><tr><th class="l">Correo</th><th class="l">Rol</th><th></th></tr></thead><tbody>${S.access.map((a, i) => `<tr><td class="l">${esc(a.email)}</td><td class="l">${a.role === 'owner' ? '<span class="tag">Dueño</span>' : `<select data-role="${i}" aria-label="Rol de ${esc(a.email)}"><option value="org" ${a.role === 'org' ? 'selected' : ''}>Organización</option><option value="mesa" ${a.role === 'mesa' ? 'selected' : ''}>Mesa</option></select>`}</td><td>${a.role === 'owner' ? '' : `<button class="btn" data-del="${i}" type="button">Quitar</button>`}</td></tr>`).join('')}</tbody></table></div>
+      <div class="scroll"><table><thead><tr><th class="l">Correo</th><th class="l">Rol</th><th></th></tr></thead><tbody>${S.access.map((a, i) => `<tr><td class="l">${esc(a.email)}</td><td class="l">${a.rol === 'owner' ? '<span class="tag">Dueño</span>' : `<select data-role="${i}" aria-label="Rol de ${esc(a.email)}"><option value="org" ${a.rol === 'org' ? 'selected' : ''}>Organización</option><option value="mesa" ${a.rol === 'mesa' ? 'selected' : ''}>Mesa</option></select>`}</td><td>${a.rol === 'owner' ? '' : `<button class="btn" data-del="${i}" type="button">Quitar</button>`}</td></tr>`).join('')}</tbody></table></div>
       <h3 style="margin-top:16px">Agregar colaborador</h3><div class="row2"><div class="field"><label for="newmail">Correo</label><input id="newmail" type="email"></div><div class="field"><label for="newrole">Rol</label><select id="newrole"><option value="mesa">Mesa: lleva el partido y registra goles</option><option value="org">Organización: además imprime, edita encuentros y crea flyers</option></select></div><button class="btn pri" id="addacc" type="button">Agregar</button></div>
-      <p class="note" style="margin-top:12px">Prototipo: la lista se guarda solo en este navegador. En la versión real vive en la hoja de Google y solo tú puedes cambiarla.</p></section>`;
+      <p class="note" style="margin-top:12px">La lista vive en la hoja de Google y solo el dueño puede cambiarla. Solo correos de la USM pueden iniciar sesión.</p></section>`;
   }
+  async function loadRoles() { if (S.role !== 'owner') { S.access = []; return; } const r = await api({ action: 'roles_leer' }); S.access = r.ok ? r.roles : []; }
+  async function saveRoles(msg) { const r = await api({ action: 'roles_guardar', roles: S.access }); toast(r.ok ? msg : 'No se pudo guardar los accesos.'); render(); }
   function bindAccesos() {
-    document.querySelectorAll('[data-role]').forEach(s => s.onchange = () => { S.access[+s.dataset.role].role = s.value; store.set('access', S.access); toast('Rol actualizado.'); });
-    document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { S.access.splice(+b.dataset.del, 1); store.set('access', S.access); render(); });
-    $('#addacc').onclick = () => { const e = $('#newmail').value.trim().toLowerCase(); if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) { toast('Escribe un correo válido.'); return; } if (S.access.some(a => a.email === e)) { toast('Ese correo ya tiene un rol.'); return; } S.access.push({ email: e, role: $('#newrole').value }); store.set('access', S.access); render(); toast('Colaborador agregado.'); };
+    document.querySelectorAll('[data-role]').forEach(s => s.onchange = () => { S.access[+s.dataset.role].rol = s.value; saveRoles('Rol actualizado.'); });
+    document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { S.access.splice(+b.dataset.del, 1); saveRoles('Colaborador quitado.'); });
+    $('#addacc').onclick = () => { const e = $('#newmail').value.trim().toLowerCase(); if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) { toast('Escribe un correo válido.'); return; } if (S.access.some(a => a.email === e)) { toast('Ese correo ya tiene un rol.'); return; } S.access.push({ email: e, rol: $('#newrole').value }); saveRoles('Colaborador agregado.'); };
   }
 
   /* ---------- encuentros (organización) ---------- */
@@ -519,7 +554,7 @@
   }
   function applyGroups() {
     Object.entries(S.sort.assign).forEach(([t, g]) => { if (D.teams[t] !== undefined) D.teams[t] = GN(g); const x = S.extra.find(e => e.name === t); if (x) x.grupo = GN(g); });
-    saveExtra(); if (!S.demo) store.set('groupsApplied', Object.fromEntries(Object.entries(S.sort.assign).map(([t, g]) => [t, GN(g)])));
+    saveExtra(); store.set('groupsApplied', Object.fromEntries(Object.entries(S.sort.assign).map(([t, g]) => [t, GN(g)])));
   }
   function vSorteo() {
     const teams = allTeams(), st = S.sort, caps = capsOf(), cnt = [0, 0]; Object.values(st.assign).forEach(g => cnt[g]++);
@@ -665,7 +700,7 @@
     const nod = ms.filter(m => !m.fecha).length; if (nod) L.push(`${nod} partido(s) sin fecha.`);
     return L;
   }
-  const persistSched = () => { if (!S.demo) store.set('sched', S.matches); };
+  const persistSched = () => { store.set('sched', S.matches); syncCerrados(); };
   function vProg() {
     const P = S.prog, C = parseInstr(P.instr, +(P.start || nextMonday()).slice(0, 4)), O = S.progOut, chk = checkSched();
     const num = (id, lab, v, mn, mx) => `<label class="ldr" for="${id}"><span>${lab}</span><input id="${id}" type="number" min="${mn}" max="${mx}" value="${v}" style="width:80px"></label>`;
@@ -715,7 +750,7 @@
 
   /* ---------- Oráculo (pronósticos) ---------- */
   const DEMO_ORACULO = ['Pitia', 'Hermes', 'Atenea', 'Ares', 'Apolo'];
-  const takenNick = n => { const k = E.norm(n); return (S.demo ? DEMO_ORACULO : []).some(x => E.norm(x) === k) || Object.values(S.registry).some(x => E.norm(x) === k); };
+  const takenNick = n => { const k = E.norm(n); return Object.values(S.registry).some(x => E.norm(x) === k); };
   const myPron = () => S.pronAll[S.user] || {};
   function boardRows() {
     const played = S.matches.filter(E.isPlayed);
@@ -741,9 +776,9 @@
     if (reg) return `<div>${oraHero()}
       <section class="card" data-span="7"><div class="sec-h"><h2>Tus pronósticos</h2></div>${oraculoJugar()}</section>${tabla}
       <section class="card" data-span="12"><div class="sec-h"><h2>Cómo te fue</h2></div><div class="phl">${oraHist()}</div></section>
-      <section class="card" data-span="12"><details class="ora-rules"><summary>Reglas y premios del Oráculo</summary>${intro}${rules}<h3 style="margin-top:14px">Premios posibles <span class="tag">A definir</span></h3>${prizeHtml}</details><p class="note" style="margin-top:12px">Prototipo: los datos se guardan solo en este navegador. En la versión real quedan en la hoja de Google, una cuenta por correo.</p></section></div>`;
+      <section class="card" data-span="12"><details class="ora-rules"><summary>Reglas y premios del Oráculo</summary>${intro}${rules}<h3 style="margin-top:14px">Premios posibles <span class="tag">A definir</span></h3>${prizeHtml}</details><p class="note" style="margin-top:12px">Tus pronósticos quedan guardados en la hoja de Google, una cuenta por correo. Los de otras personas se ven recién cuando parte el partido.</p></section></div>`;
     return `<div><section class="card" data-span="7" style="border-left:6px solid var(--accent)"><div class="ora-h"><h2 style="margin:0">El Oráculo del Olimpo</h2><img src="${ZEUS.bust}" alt="Zeus"></div>${intro}${rules}</section>
-      <section class="card" data-span="5"><div class="sec-h"><h2>Tus pronósticos</h2></div>${oraculoJugar()}<p class="note" style="margin-top:12px">Prototipo: los datos se guardan solo en este navegador. En la versión real quedan en la hoja de Google, una cuenta por correo.</p></section>
+      <section class="card" data-span="5"><div class="sec-h"><h2>Tus pronósticos</h2></div>${oraculoJugar()}<p class="note" style="margin-top:12px">Tus pronósticos quedan guardados en la hoja de Google, una cuenta por correo. Los de otras personas se ven recién cuando parte el partido.</p></section>
       <section class="card" data-span="7"><div class="sec-h"><h2>Premios posibles</h2><span class="tag">A definir</span></div>${prizeHtml}</section>${tabla}</div>`;
   }
   function bindOraculo() {
@@ -751,13 +786,14 @@
       const n = $('#nick').value.trim().replace(/\s+/g, ' ');
       if (!/^[\p{L}\p{N}_ .-]{3,20}$/u.test(n)) { toast('Usa de 3 a 20 letras, números, espacios, punto o guion.'); return; }
       if (takenNick(n)) { toast('Ese apodo ya está en uso. Elige otro.'); return; }
-      S.registry[S.user] = n; store.set('registry', S.registry); toast('Apodo fijado: ' + n); render();
+      api({ action: 'pronosticar', partido: 'reg', apodo: n, l: 0, v: 0 }).then(r => { if (!r.ok) { toast(r.error === 'apodo_usado' ? 'Ese apodo ya está en uso. Elige otro.' : errMsg(r.error)); return; } SRV.pron.push({ apodo: r.apodo, partido: 'reg', l: 0, v: 0, mio: true }); applyPron(); toast('Apodo fijado: ' + r.apodo); render(); });
     };
     document.querySelectorAll('[data-rep]').forEach(x => x.onclick = () => showCel(+x.dataset.rep, 0, true));
     const b = $('#savep'); if (b) b.onclick = () => {
-      const mine = S.pronAll[S.user] = S.pronAll[S.user] || {};
-      S.matches.filter(m => !E.isPlayed(m) && !E.isLive(m) && m.fecha).forEach(m => { const l = $('#p-' + m.id + '-l').value, v = $('#p-' + m.id + '-v').value; if (l !== '' && v !== '') mine[m.id] = [+l, +v]; });
-      store.set('pronAll', S.pronAll); toast('Pronósticos guardados.'); render();
+      const jobs = [];
+      S.matches.filter(m => !E.isPlayed(m) && !E.isLive(m) && m.fecha).forEach(m => { const l = $('#p-' + m.id + '-l').value, v = $('#p-' + m.id + '-v').value; if (l !== '' && v !== '') jobs.push(api({ action: 'pronosticar', partido: m.id, apodo: S.registry[S.user], l: +l, v: +v }).then(r => ({ m, l: +l, v: +v, r }))); });
+      b.disabled = true;
+      Promise.all(jobs).then(res => { b.disabled = false; const bad = res.filter(x => !x.r.ok); res.filter(x => x.r.ok).forEach(x => { SRV.pron = SRV.pron.filter(p => !(p.mio && String(p.partido) === String(x.m.id))); SRV.pron.push({ apodo: S.registry[S.user], partido: x.m.id, l: x.l, v: x.v, mio: true }); }); applyPron(); toast(bad.length ? (bad[0].r.error === 'partido_cerrado' ? 'Un partido ya empezó y no se pudo guardar.' : errMsg(bad[0].r.error)) : 'Pronósticos guardados.'); render(); });
     };
   }
 
@@ -1338,7 +1374,6 @@
   }
 
   $('#accbtn').onclick = () => { location.hash = '#acceso'; render(); };
-  $('#demobtn').onclick = () => { S.demo ? loadReal() : loadDemo(); S.demo = !S.demo; pend = null; render(); };
   window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
   /* ---------- apariencia (dueño y organización) ---------- */
   const COLS = [['accent', 'Color principal'], ['bar', 'Dorado (detalles y barras)'], ['bg', 'Fondo'], ['ink', 'Texto'], ['live', 'En vivo']];
@@ -1417,7 +1452,7 @@
         <div class="ldr"><span>Logo</span><input type="file" id="ldlg" accept="image/*" aria-label="Subir logo"><button type="button" class="ldz" id="ldlgz" ${lookImg.logo ? '' : 'disabled'}>Quitar</button></div>
         ${sel('lddt', 'Modo por defecto de los visitantes', [['Claro', 'light'], ['Oscuro', 'dark']], look.dtheme || 'light')}</details>
       <details><summary>Pestañas</summary><p class="note" style="margin:0 0 6px">Cambia el nombre, el orden, o escóndelas del menú (las páginas siguen existiendo).</p>${tabsAll().map(([k, n], i, arr) => `<div class="ldr ldtab"><input data-tn="${k}" value="${esc(tn[k] || '')}" placeholder="${n}" aria-label="Nombre de ${n}"><span class="ldmv"><button type="button" class="ldz" data-mv="${k}" data-d="-1" ${i === 0 ? 'disabled' : ''} aria-label="Subir ${n}">▲</button><button type="button" class="ldz" data-mv="${k}" data-d="1" ${i === arr.length - 1 ? 'disabled' : ''} aria-label="Bajar ${n}">▼</button></span>${TABS_STAFF.some(x => x[0] === k) ? '<span class="note" style="grid-column:1/-1;margin:0">Solo la ve el equipo</span>' : `<label class="ldchk" style="grid-column:1/-1"><input type="checkbox" data-th="${k}" ${hide[k] ? '' : 'checked'} ${k === 'inicio' ? 'disabled' : ''}> visible en el menú</label>`}</div>`).join('')}</details>
-      <details><summary>Datos</summary><div class="ldr"><span>${S.demo ? 'Mostrando datos de ejemplo' : 'Mostrando datos reales del Excel'}</span><button type="button" class="ldz" id="lddemo">${S.demo ? 'Ver sin ejemplo' : 'Ver con ejemplo'}</button></div><div class="ldr"><span>Aviso de vista de ejemplo</span><button type="button" class="ldz" id="lddemobar">${store.get('demoOff', false) ? 'Mostrar' : 'Ocultar'}</button></div></details>
+
       <details><summary>Respaldo</summary><p class="note" style="margin:0 0 6px">Copia estos ajustes (sin fotos) para llevarlos a otro navegador o guardarlos.</p><textarea id="ldjson" rows="4" aria-label="Ajustes en texto">${esc(JSON.stringify(look))}</textarea><div style="display:flex;gap:8px;margin-top:6px"><button type="button" class="btn" id="ldapp">Aplicar texto</button></div></details>
       <div class="ld-f"><button type="button" class="btn" id="ldreset">Restablecer todo</button><button type="button" class="btn pri" id="ldok">Listo</button></div>`;
     d.querySelectorAll('details').forEach((x, i) => { if (prev[i] != null) x.open = prev[i]; });
@@ -1438,8 +1473,6 @@
     img('#ldbg', 'bg', 1600, false); img('#ldlg', 'logo', 256, true);
     const rm = (id, key) => { $(id).onclick = () => { delete lookImg[key]; store.set('lookImg', lookImg); applyLook(); lookDrawer(true); }; };
     rm('#ldbgz', 'bg'); rm('#ldlgz', 'logo');
-    $('#lddemo').onclick = () => { $('#demobtn').click(); lookDrawer(true); };
-    $('#lddemobar').onclick = () => { const off = !store.get('demoOff', false); store.set('demoOff', off); demoShow(!off); lookDrawer(true); };
     $('#ldapp').onclick = () => { try { const j = JSON.parse($('#ldjson').value); if (!j || typeof j !== 'object' || Array.isArray(j)) throw 0; look = j; saveLook(); renderChrome(route()); lookDrawer(true); toast('Ajustes aplicados.'); } catch (e) { toast('Ese texto no es un respaldo válido.'); } };
     $('#ldreset').onclick = () => { look = {}; lookImg = {}; store.set('look', look); store.set('lookImg', lookImg); applyLook(); renderChrome(route()); lookDrawer(true); toast('Apariencia restablecida.'); };
   }
@@ -1447,8 +1480,14 @@
   const applyTheme = t => { document.documentElement.setAttribute('data-theme', t); const b = $('#themebtn'); if (b) { b.textContent = t === 'light' ? '🌙 Modo oscuro' : '☀ Modo claro'; b.setAttribute('aria-label', t === 'light' ? 'Cambiar a modo oscuro' : 'Cambiar a modo claro'); } };
   let theme = store.get('theme', look.dtheme || 'light'); if (theme !== 'dark') theme = 'light'; applyTheme(theme);
   $('#themebtn').onclick = () => { theme = theme === 'light' ? 'dark' : 'light'; store.set('theme', theme); applyTheme(theme); if ($('#lookdrawer')) lookDrawer(true); };
-  const demoShow = on => { $('#demobar').style.display = on ? '' : 'none'; };
-  demoShow(!store.get('demoOff', false));
-  $('#demox').onclick = () => { store.set('demoOff', true); demoShow(false); toast('Aviso oculto. Puedes volver a mostrarlo desde el botón Apariencia, sección Datos.'); if ($('#lookdrawer')) lookDrawer(true); };
-  loadDemo(); applyLook(); render(); initChat();
+  $('#demobar').style.display = 'none';
+  function hydrate() { S.extra = store.get('extraTeams', []); S.priv = store.get('regPriv', {}); S.sort = store.get('sorteo', null) || SD0(); S.prog = Object.assign(PROG0(), store.get('prog', {})); S.ko = store.get('ko', {}); look = store.get('look', {}); loadReal(); applyLook(); }
+  const sig = () => SHARED.concat(PRIVK).map(k => rawGet(k)).join('|') + JSON.stringify(SRV.pron);
+  setInterval(async () => {
+    if (document.hidden || PT || Object.keys(PEND).length) return;
+    const a = document.activeElement; if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;
+    const before = sig(); if (!(await pull())) return;
+    if (sig() !== before) { applyPron(); hydrate(); render(); }
+  }, 25000);
+  loadReal(); applyLook(); render(); initChat();
 })();
