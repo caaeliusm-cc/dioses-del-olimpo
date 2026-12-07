@@ -906,7 +906,7 @@
       ${wm.length ? wm.map(m => `<label class="chk"><input type="checkbox" class="selm" value="${m.id}" checked> <span>${esc(m.local)} vs ${esc(m.visita)} <small class="note">· ${fdate(m.fecha)}${m.bloque ? ' ' + m.bloque + ' h' : ''}</small></span></label>`).join('') : '<div class="empty">No hay partidos esa semana.</div>'}
       <button class="btn pri" id="topl" type="button" style="margin-top:12px">Ver planillas para imprimir</button></section>
     <section class="card"><h2>Flyers para historias</h2>
-      <div class="row2"><div class="field"><label for="fk">Tipo de flyer</label><select id="fk"><option value="partidos" ${S.fk === 'partidos' ? 'selected' : ''}>Partidos de la semana</option><option value="resultados" ${S.fk === 'resultados' ? 'selected' : ''}>Resultados de la semana</option><option value="tablaA" ${S.fk === 'tablaA' ? 'selected' : ''}>Tabla Grupo A</option><option value="tablaB" ${S.fk === 'tablaB' ? 'selected' : ''}>Tabla Grupo B</option><option value="goleadores" ${S.fk === 'goleadores' ? 'selected' : ''}>Goleadores</option><option value="matchday" ${S.fk === 'matchday' ? 'selected' : ''}>Match Day (partidos de un día)</option></select></div>
+      <div class="row2"><div class="field"><label for="fk">Tipo de flyer</label><select id="fk"><option value="partidos" ${S.fk === 'partidos' ? 'selected' : ''}>Partidos de la semana</option><option value="resultados" ${S.fk === 'resultados' ? 'selected' : ''}>Resultados de la semana</option><option value="tablaA" ${S.fk === 'tablaA' ? 'selected' : ''}>Tabla Grupo A</option><option value="tablaB" ${S.fk === 'tablaB' ? 'selected' : ''}>Tabla Grupo B</option><option value="goleadores" ${S.fk === 'goleadores' ? 'selected' : ''}>Goleadores</option><option value="matchday" ${S.fk === 'matchday' ? 'selected' : ''}>Match Day</option></select></div>
       <div class="field"><label for="fwk">Semana</label><select id="fwk">${ws.map(w => `<option value="${w}" ${w === S.wk ? 'selected' : ''}>${wlabel(w)}</option>`).join('')}</select></div>
       ${S.fk === 'matchday' ? (() => { const dl = dayList(); return `<div class="field"><label for="fday">Día</label><select id="fday">${dl.map(d => `<option value="${d}" ${d === S.fday ? 'selected' : ''}>${esc(flong(d))}</option>`).join('')}</select></div>`; })() : ''}${pg > 1 ? `<div class="field"><label for="fpage">Imagen</label><select id="fpage">${Array.from({ length: pg }, (_, i) => `<option value="${i}" ${i === S.fpage ? 'selected' : ''}>${i + 1} de ${pg}</option>`).join('')}</select></div>` : ''}${S.fk === 'resultados' ? `<div class="field"><label for="fsc">Goleadores</label><select id="fsc"><option value="1" ${S.fsc ? 'selected' : ''}>Mostrar bajo cada equipo</option><option value="0" ${S.fsc ? '' : 'selected'}>Ocultar e invitar a la página</option></select></div>` : ''}</div>
       <canvas class="flyer" id="flyer" width="1080" height="1920" aria-label="Vista previa del flyer"></canvas>
@@ -948,6 +948,10 @@
     const sp = v => { if ('letterSpacing' in c) c.letterSpacing = v + 'px'; };
     const txt = (t, x, y, font, color, al, ls) => { c.font = font; c.fillStyle = color; c.textAlign = al || 'center'; c.textBaseline = 'alphabetic'; sp(ls || 0); c.fillText(t, x, y); sp(0); };
     const fit = (t, max, font) => { let k = 1; c.font = font; const n0 = +font.match(/(\d+)px/)[1]; while (c.measureText(t).width > max && k > .4) { k -= .04; c.font = font.replace(/\d+px/, Math.round(n0 * k) + 'px'); } return c.font; };
+    const BB = {};
+    const bbox = im => { if (BB[im.src || im]) return BB[im.src || im]; const w = im.width, h = im.height, k = document.createElement('canvas'); k.width = w; k.height = h; const g = k.getContext('2d'); g.drawImage(im, 0, 0); let x0 = w, y0 = h, x1 = 0, y1 = 0; try { const d = g.getImageData(0, 0, w, h).data; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 24) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } } catch (e) { } if (x1 <= x0 || y1 <= y0) { x0 = 0; y0 = 0; x1 = w - 1; y1 = h - 1; } return BB[im.src || im] = { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 }; };
+    const logoV = (name, cx, cy, size) => { const im = IMGS[ASSETS.logos[name]]; if (!im) { c.fillStyle = '#26415c'; c.beginPath(); c.arc(cx, cy, size / 2, 0, 7); c.fill(); return; } const b = bbox(im), k = Math.min(size / b.w, size / b.h); c.save(); c.shadowColor = 'rgba(0,0,0,.55)'; c.shadowBlur = 22; c.shadowOffsetY = 8; c.drawImage(im, b.x, b.y, b.w, b.h, cx - b.w * k / 2, cy - b.h * k / 2, b.w * k, b.h * k); c.restore(); };
+    const tctr = (s, cx, y, font, color, ls) => { c.font = font; sp(0); const w = c.measureText(s).width + (ls || 0) * Math.max(0, s.length - 1); txt(s, cx - w / 2, y, font, color, 'left', ls); };
     const logo = (name, cx, cy, size) => { const im = IMGS[ASSETS.logos[name]]; if (!im) { c.fillStyle = '#26415c'; c.beginPath(); c.arc(cx, cy, size / 2, 0, 7); c.fill(); return; } const k = Math.min(size / im.width, size / im.height); c.save(); c.shadowColor = 'rgba(0,0,0,.55)'; c.shadowBlur = 22; c.shadowOffsetY = 8; c.drawImage(im, cx - im.width * k / 2, cy - im.height * k / 2, im.width * k, im.height * k); c.restore(); };
 
     /* fondo: foto de estadio con capas oscuras */
@@ -1020,31 +1024,32 @@
       }
     } else if (kind === 'matchday') {
       dayList(); const list = weekMatches(S.wk).filter(m => m.fecha === S.fday), n = list.length;
-      const fase2 = list.length && list.every(m => m.grupo === 'A' || m.grupo === 'B') ? 'FASE DE GRUPOS' : 'ELIMINATORIA';
-      const o = 190, fz = 150; c.font = `700 ${fz}px ${F}`; sp(4); const w1 = c.measureText('MATCH ').width, w2 = c.measureText('DAY').width; sp(0);
-      txt('DIOSES DEL OLIMPO · FÚTBOL 7', W / 2, 290 + o, `600 30px ${B}`, GOLD, 'center', 6);
-      txt('MATCH ', W / 2 - (w1 + w2) / 2, 430 + o, `700 ${fz}px ${F}`, '#ffffff', 'left', 4); txt('DAY', W / 2 - (w1 + w2) / 2 + w1, 430 + o, `700 ${fz}px ${F}`, GOLD, 'left', 4);
-      txt(S.fday ? flong(S.fday) : 'SIN PARTIDOS', W / 2, 492 + o, fit(S.fday ? flong(S.fday) : 'SIN PARTIDOS', 900, `500 40px ${F}`), '#c9d6e4', 'center', 5);
-      c.fillStyle = GOLD; c.fillRect(W / 2 - 150, 522 + o, 300, 4); c.save(); c.translate(W / 2, 524 + o); c.rotate(Math.PI / 4); c.fillRect(-9, -9, 18, 18); c.restore();
-      if (n) txt(fase2, W / 2, 574 + o, `600 28px ${B}`, '#9fb3c8', 'center', 3);
-      const panel = (y, h) => { rr(c, 60, y, 960, h, 34); c.fillStyle = 'rgba(7,18,32,.80)'; c.fill(); c.strokeStyle = 'rgba(229,185,74,.5)'; c.lineWidth = 2; c.stroke(); };
-      if (!n) txt('No hay partidos ese día', W / 2, 1100, `600 44px ${B}`, '#9fb3c8');
-      const top = 860, gap = 28, avail = H - top - 150, h = Math.min(640, Math.floor((avail - gap * (Math.max(n, 1) - 1)) / Math.max(n, 1))), s = Math.min(1.5, h / 330);
-      let y = top + (n * (h + gap) - gap < avail ? Math.floor((avail - (n * (h + gap) - gap)) / 2) : 0);
+      const fase2 = n && list.every(m => m.grupo === 'A' || m.grupo === 'B') ? 'FASE DE GRUPOS' : 'ELIMINATORIA';
+      /* título grande a la izquierda, texto a la derecha de "DAY" */
+      const px = f => +f.match(/(\d+)px/)[1], fm = fit('MATCH', 640, `700 250px ${F}`), fz = px(fm), x0 = 64;
+      txt('MATCH', x0, 640, `700 ${fz}px ${F}`, '#ffffff', 'left', 2); txt('DAY', x0, 640 + Math.round(fz * .86), `700 ${fz}px ${F}`, GOLD, 'left', 2);
+      c.font = `700 ${fz}px ${F}`; const wDay = c.measureText('DAY').width, tx = x0 + wDay + 50, base = 640 + Math.round(fz * .86);
+      [['FÚTBOL 7', 34, '#ffffff'], ['DIOSES', 34, GOLD], ['DEL OLIMPO', 34, GOLD], ['2026', 34, '#c9d6e4']].forEach(([s, z, col], i) => txt(s, tx, Math.max(base - 3 * 46, 640 + 70) + i * 46, `600 ${z}px ${F}`, col, 'left', 7));
+      c.fillStyle = GOLD; c.fillRect(tx - 24, Math.max(base - 3 * 46, 640 + 70) - 30, 4, 4 * 46 - 2);
+      txt(fase2, x0 + 4, base + 64, `600 28px ${B}`, '#9fb3c8', 'left', 5);
+      if (!n) txt('No hay partidos ese día', W / 2, 1200, `600 44px ${B}`, '#9fb3c8');
+      const top = 1000, gap = 34, avail = H - top - 230, bh = Math.min(n === 1 ? 400 : n === 2 ? 340 : 300, Math.floor((avail - gap * (Math.max(n, 1) - 1)) / Math.max(n, 1)));
+      let y = top + Math.max(0, Math.floor((avail - (n * (bh + gap) - gap)) / 2));
+      const d = S.fday ? new Date(S.fday + 'T12:00:00') : null, dn = d ? DIAS_L[d.getDay()].toUpperCase() : '', dd = d ? `${d.getDate()} DE ${MESES_L[d.getMonth()].toUpperCase()}` : '';
       list.forEach(m => {
-        panel(y, h);
-        const ls = Math.min(250, h * .52), lcy = y + h * .36;
-        logo(m.local, 215, lcy, ls); logo(m.visita, 865, lcy, ls);
-        const nf = Math.min(52, Math.round(42 * s)), px = f => +f.match(/(\d+)px/)[1], f1 = fit(m.local, 280, `600 ${nf}px ${F}`), f2 = fit(m.visita, 280, `600 ${nf}px ${F}`), fn = `600 ${Math.min(px(f1), px(f2))}px ${F}`;
-        txt(m.local, 215, y + h * .84, fn, '#fff'); txt(m.visita, 865, y + h * .84, fn, '#fff');
-        const r = Math.min(90, 66 * s), cx = 540, cy = y + h * .30; c.beginPath(); for (let i = 0; i < 6; i++) { const an = Math.PI / 3 * i + Math.PI / 6; c.lineTo(cx + r * Math.cos(an), cy + r * Math.sin(an)); } c.closePath();
-        const hg = c.createLinearGradient(cx, cy - r, cx, cy + r); hg.addColorStop(0, '#2f7be0'); hg.addColorStop(1, '#0b3a8f'); c.fillStyle = hg; c.fill(); c.strokeStyle = GOLD; c.lineWidth = 3; c.stroke();
-        txt('VS', cx, cy + r * .3, `700 ${Math.round(r * .85)}px ${F}`, '#fff', 'center', 2);
-        if (hora(m)) txt(hora(m) + ' H', 540, y + h * .66, fit(hora(m) + ' H', 330, `700 ${Math.min(96, Math.round(60 * s))}px ${F}`), GOLD, 'center', 2);
-        const foot = `${m.arbitro ? 'ÁRBITRA ' + m.arbitro + '  ·  ' : ''}${D.cancha}`;
-        txt(foot, 540, y + h * .95, fit(foot, 860, `500 ${Math.min(30, Math.round(24 * s))}px ${B}`), '#b9c8d8', 'center', 2);
-        y += h + gap;
+        const cap = (m.grupo === 'A' || m.grupo === 'B') ? 'GRUPO ' + m.grupo : String(m.grupo || '').toUpperCase();
+        if (cap) txt(cap, W - 50, y - 12, `600 22px ${B}`, GOLD, 'right', 5);
+        c.fillStyle = 'rgba(7,18,32,.84)'; c.fillRect(0, y, W, bh); c.fillStyle = 'rgba(229,185,74,.65)'; c.fillRect(0, y, W, 2); c.fillRect(0, y + bh - 2, W, 2); c.fillRect(0, y, 10, bh);
+        const cy = y + bh * .46, ls = Math.min(180, bh * .58);
+        txt(dn, 50, cy - 8, fit(dn, 190, `600 40px ${F}`), '#ffffff', 'left', 1); txt(dd, 50, cy + 36, fit(dd, 190, `500 30px ${F}`), '#c9d6e4', 'left', 1);
+        logoV(m.local, 385, cy, ls); logoV(m.visita, 675, cy, ls);
+        const vf = Math.min(70, Math.round(bh * .22)); tctr('VS', 530, cy + vf * .35, `700 ${vf}px ${F}`, GOLD, 2);
+        const nf = fit(m.local, 270, `600 26px ${F}`), nf2 = fit(m.visita, 270, `600 26px ${F}`), fnn = `600 ${Math.min(px(nf), px(nf2))}px ${F}`;
+        { const ny = Math.min(y + bh - 18, cy + ls / 2 + 46); tctr(m.local, 385, ny, fnn, '#e8eef5', 1); tctr(m.visita, 675, ny, fnn, '#e8eef5', 1); }
+        if (hora(m)) txt(hora(m), 935, cy + 30, fit(hora(m), 190, `700 ${Math.min(110, Math.round(bh * .34))}px ${F}`), '#ffffff', 'center', 1);
+        y += bh + gap;
       });
+      const foot = `CANCHA ${D.cancha}`; c.fillStyle = 'rgba(255,255,255,.35)'; c.fillRect(60, H - 200, 960, 1); txt(foot, W / 2, H - 150, fit(foot, 860, `600 26px ${B}`), '#d5e0ec', 'center', 8);
     } else if (kind === 'tablaA' || kind === 'tablaB') {
       const g2 = kind === 'tablaA' ? 'A' : 'B', rows = E.standings(S.matches, D.teams, g2);
       title('TABLA', `GRUPO ${g2} · ${fase}`, wlabel(S.wk).toUpperCase());
