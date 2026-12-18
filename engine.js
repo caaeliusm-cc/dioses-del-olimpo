@@ -47,8 +47,8 @@
     const s = {};
     matches.forEach(m => (m.eventos || []).forEach(e => {
       if (e.tipo !== 'gol' || !e.jugador) return;
-      const k = e.equipo + '|' + e.jugador;
-      (s[k] = s[k] || { jugador: e.jugador, equipo: e.equipo, grupo: teams[e.equipo] || '-', goles: 0 }).goles++;
+      const club = e.de || e.equipo, k = club + '|' + e.jugador;
+      (s[k] = s[k] || { jugador: e.jugador, equipo: club, grupo: teams[club] || '-', goles: 0 }).goles++;
     }));
     return Object.values(s).sort((a, b) => b.goles - a.goles || a.jugador.localeCompare(b.jugador)).map((x, i) => (x.pos = i + 1, x));
   }
@@ -60,6 +60,11 @@
     const done = matches.filter(m => m.grupo && isPlayed(m)).sort((a, b) => key(a).localeCompare(key(b)));
     done.map((last, i) => [last, i]).slice(-5).reverse().forEach(([last, i]) => {
       const g = last.grupo, [gl, gv] = goalsOf(last);
+      if (g === 'KO') {
+        const w0 = gl > gv ? last.local : gl < gv ? last.visita : null, l0 = w0 === last.local ? last.visita : w0 === last.visita ? last.local : null, fase = last.fase || 'fase eliminatoria';
+        const t0 = w0 ? (last.fase === 'Gran final' ? `${w0} venció ${Math.max(gl, gv)}-${Math.min(gl, gv)} a ${l0} en la gran final y se coronó campeón del torneo.` : `${w0} venció ${Math.max(gl, gv)}-${Math.min(gl, gv)} a ${l0} en ${/^[A-ZÁÉÍÓÚ]/.test(fase) ? fase.charAt(0).toLowerCase() + fase.slice(1) : fase}.`) : `${last.local} y ${last.visita} igualaron ${gl}-${gl === gv ? gv : gv} en ${fase.charAt(0).toLowerCase() + fase.slice(1)} y lo definieron por penales.`;
+        out.push({ tipo: 'cronica', fecha: last.fecha, grupo: g, texto: t0, local: last.local, visita: last.visita, ganador: w0, marcador: gl + '-' + gv, matchId: last.id }); return;
+      }
       const tab = standings(done.slice(0, i + 1), teams, g);
       const win = gl > gv ? last.local : gl < gv ? last.visita : null;
       const lose = win === last.local ? last.visita : win === last.visita ? last.local : null;
